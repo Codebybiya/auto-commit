@@ -1,0 +1,61 @@
+name: Auto commit
+
+on:
+  schedule:
+    # Every 2 hours (UTC). Keep in sync with INTERVAL_HOURS below.
+    - cron: "17 */2 * * *"
+  workflow_dispatch:
+    inputs:
+      force:
+        description: "Make at least one commit right now"
+        type: boolean
+        default: true
+
+permissions:
+  contents: write
+
+concurrency:
+  group: auto-commit
+  cancel-in-progress: false
+
+env:
+  # Optional repository variables (Settings -> Secrets and variables -> Actions -> Variables):
+  #   TIMEZONE      e.g. Asia/Karachi   (default UTC)
+  #   COMMIT_NAME   name on the commits (default: repo owner)
+  #   COMMIT_EMAIL  email on the commits (default: owner's GitHub noreply address)
+  TIMEZONE: ${{ vars.TIMEZONE || 'UTC' }}
+  INTERVAL_HOURS: "2"
+
+jobs:
+  commit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 300
+
+      - name: Set commit identity
+        env:
+          GH_TOKEN: ${{ github.token }}
+          OWNER: ${{ github.repository_owner }}
+          COMMIT_NAME: ${{ vars.COMMIT_NAME }}
+          COMMIT_EMAIL: ${{ vars.COMMIT_EMAIL }}
+        run: |
+          # Commits only count on the contribution graph when the email
+          # belongs to the account, so default to the owner's noreply address.
+          if [ -z "$COMMIT_EMAIL" ]; then
+            id=$(gh api "users/$OWNER" --jq .id)
+            COMMIT_EMAIL="${id}+${OWNER}@users.noreply.github.com"
+          fi
+          git config user.name "${COMMIT_NAME:-$OWNER}"
+          git config user.email "$COMMIT_EMAIL"
+
+      - name: Make today's commits
+        id: commits
+        env:
+          FORCE: ${{ github.event_name == 'workflow_dispatch' && inputs.force }}
+        run: bash scripts/auto_commit.sh
+
+      - name: Push
+        if: steps.commits.outputs.count != '0'
+        run: git push
